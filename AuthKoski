@@ -1,0 +1,256 @@
+ProAuth
+│
+├ core
+│ ├ ProAuthPlugin.java
+│ ├ ProAuthAPI.java
+│
+├ auth
+│ ├ AuthService.java
+│ ├ SessionManager.java
+│ ├ PasswordService.java
+│ └ AuthState.java
+│
+├ database
+│ ├ DatabaseManager.java
+│ ├ SQLiteDriver.java
+│ └ MySQLDriver.java
+│
+├ security
+│ ├ CaptchaService.java
+│ ├ RateLimiter.java
+│ ├ AntiVPNService.java
+│ └ TwoFactorService.java
+│
+├ gui
+│ ├ LoginGUI.java
+│ └ RegisterGUI.java
+│
+├ commands
+│ ├ LoginCommand.java
+│ ├ RegisterCommand.java
+│ ├ ChangePasswordCommand.java
+│ └ AdminAuthCommand.java
+│
+├ listeners
+│ ├ JoinListener.java
+│ ├ MoveListener.java
+│ ├ ChatListener.java
+│ ├ QuitListener.java
+│ └ CommandBlockListener.java
+│
+├ tasks
+│ ├ LoginTimeoutTask.java
+│ ├ SessionCleanupTask.java
+│ └ AntiBotTask.java
+│
+└ util
+  ├ MessageUtil.java
+  ├ ConfigManager.java
+  └ LocationUtil.java
+
+public final class ProAuthPlugin extends JavaPlugin {
+
+    private static ProAuthPlugin instance;
+
+    private DatabaseManager database;
+    private AuthService authService;
+    private SessionManager sessionManager;
+
+    public static ProAuthPlugin get() {
+        return instance;
+    }
+
+    @Override
+    public void onEnable() {
+
+        instance = this;
+
+        saveDefaultConfig();
+
+        database = new DatabaseManager(this);
+        database.init();
+
+        authService = new AuthService(database);
+        sessionManager = new SessionManager();
+
+        registerCommands();
+        registerListeners();
+
+        getLogger().info("ProAuth enabled");
+
+    }
+
+    private void registerCommands(){
+
+        getCommand("login").setExecutor(new LoginCommand());
+        getCommand("register").setExecutor(new RegisterCommand());
+        getCommand("changepassword").setExecutor(new ChangePasswordCommand());
+
+    }
+
+    private void registerListeners(){
+
+        PluginManager pm = getServer().getPluginManager();
+
+        pm.registerEvents(new JoinListener(), this);
+        pm.registerEvents(new MoveListener(), this);
+        pm.registerEvents(new ChatListener(), this);
+        pm.registerEvents(new QuitListener(), this);
+
+    }
+
+}
+
+public class AuthService {
+
+    private final DatabaseManager database;
+
+    public AuthService(DatabaseManager database){
+        this.database = database;
+    }
+
+    public boolean isRegistered(String username){
+        return database.getPassword(username) != null;
+    }
+
+    public void register(String username,String password){
+
+        String hash = PasswordService.hash(password);
+
+        database.insertUser(username,hash);
+
+    }
+
+    public boolean login(String username,String password){
+
+        String hash = database.getPassword(username);
+
+        if(hash == null) return false;
+
+        return PasswordService.check(password,hash);
+
+    }
+
+}
+
+import org.mindrot.jbcrypt.BCrypt;
+
+public class PasswordService {
+
+    public static String hash(String password){
+
+        return BCrypt.hashpw(password,BCrypt.gensalt(12));
+
+    }
+
+    public static boolean check(String password,String hash){
+
+        return BCrypt.checkpw(password,hash);
+
+    }
+
+}
+
+public class SessionManager {
+
+    private final Set<UUID> logged = new HashSet<>();
+
+    public void login(UUID uuid){
+        logged.add(uuid);
+    }
+
+    public void logout(UUID uuid){
+        logged.remove(uuid);
+    }
+
+    public boolean isLogged(UUID uuid){
+        return logged.contains(uuid);
+    }
+
+}
+
+@EventHandler
+public void onJoin(PlayerJoinEvent e){
+
+    Player p = e.getPlayer();
+
+    ProAuthPlugin plugin = ProAuthPlugin.get();
+
+    if(plugin.getAuthService().isRegistered(p.getName())){
+
+        p.sendTitle("§eАвторизация","§7/login пароль",10,70,20);
+
+    }else{
+
+        p.sendTitle("§eРегистрация","§7/register пароль пароль",10,70,20);
+
+    }
+
+}
+
+public class CaptchaService {
+
+    public String generate(){
+
+        int a = ThreadLocalRandom.current().nextInt(1,10);
+        int b = ThreadLocalRandom.current().nextInt(1,10);
+
+        return a + "+" + b;
+
+    }
+
+}
+
+public class LoginTimeoutTask extends BukkitRunnable {
+
+    private final Player player;
+
+    public LoginTimeoutTask(Player player){
+        this.player = player;
+    }
+
+    @Override
+    public void run(){
+
+        if(!ProAuthPlugin.get().getSessionManager()
+                .isLogged(player.getUniqueId())){
+
+            player.kickPlayer("§cВремя авторизации истекло");
+
+        }
+
+    }
+
+}
+
+src/main/java/...
+plugin.yml
+pom.xml
+
+.github/workflows/build.yml
+
+name: Build Plugin
+
+on: [push]
+
+jobs:
+ build:
+   runs-on: ubuntu-latest
+
+   steps:
+   - uses: actions/checkout@v3
+
+   - name: Setup Java
+     uses: actions/setup-java@v3
+     with:
+       distribution: 'temurin'
+       java-version: '17'
+
+   - name: Build with Maven
+     run: mvn clean package
+
+   - name: Upload jar
+     uses: actions/upload-artifact@v3
+     with:
+       name: plugin
+       path: target/*.jar
